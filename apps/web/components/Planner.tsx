@@ -181,7 +181,7 @@ export function Planner() {
     previewTimerRef.current = window.setTimeout(() => {
       previewTimerRef.current = null;
       void snapDrawnRoute(rawGeometryRef.current, false);
-    }, 450);
+    }, 750);
   }
 
   async function snapDrawnRoute(points: Coordinates[], shouldFinalize: boolean) {
@@ -190,7 +190,7 @@ export function Planner() {
     setError(null);
 
     try {
-      const snapped = await snapBicycleTrace({ points: sampleRouteTrace(points, 120) });
+      const snapped = await snapBicycleTrace({ points: sampleRouteTrace(points, 120), preview: !shouldFinalize });
       if (requestId !== snapRequestRef.current) return;
       if (!snapped.snapped || snapped.geometry.length < 2) {
         throw new Error(snapped.warnings.at(-1) ?? "No bicycle-routable connection was found for that line.");

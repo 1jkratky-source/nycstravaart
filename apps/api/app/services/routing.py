@@ -9,6 +9,7 @@ from typing import Protocol
 import httpx
 from app.config import settings
 from app.schemas.routes import Coordinates, ManeuverInstruction
+from app.services.outline_generation import route_fit_metrics, route_length_ratio
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,9 @@ class RoutingProvider(Protocol):
         ...
 
     def trace(self, points: list[Coordinates]) -> RoutedRoute:
+        ...
+
+    def snap_drawn_trace(self, points: list[Coordinates], preview: bool = False) -> RoutedRoute:
         ...
 
     def route_through(self, points: list[Coordinates]) -> RoutedRoute:
@@ -59,6 +63,9 @@ class MockRoutingProvider:
         )
 
     def trace(self, points: list[Coordinates]) -> RoutedRoute:
+        return self.route(points)
+
+    def snap_drawn_trace(self, points: list[Coordinates], preview: bool = False) -> RoutedRoute:
         return self.route(points)
 
     def route_through(self, points: list[Coordinates]) -> RoutedRoute:
@@ -139,16 +146,126 @@ class ValhallaRoutingProvider:
                 fallback_segment_count=1,
             )
 
+    def snap_drawn_trace(self, points: list[Coordinates], preview: bool = False) -> RoutedRoute:
+        target_revisits = _route_revisit_count(points)
+        target_reversals = _sharp_reversal_count(points)
+        candidates: list[tuple[float, float, float, int, int, RoutedRoute]] = []
+        tolerances = _drawing_tolerances(points)
+        if preview:
+            tolerances = tolerances[1:2]
+        else:
+            tolerances = tolerances[:2]
+
+        grid_axis = self.grid_bearing(points[0])
+
+        anchor_signatures: set[tuple[tuple[float, float], ...]] = set()
+        for tolerance in tolerances:
+            anchors = _simplify_drawn_trace(points, tolerance_miles=tolerance, max_anchors=22)
+            anchor_options = [anchors] if preview else _anchor_variants(anchors)
+            for anchor_option in anchor_options:
+                signature = tuple((point.lat, point.lon) for point in anchor_option)
+                if signature in anchor_signatures:
+                    continue
+                anchor_signatures.add(signature)
+
+                heading_pairs = _endpoint_heading_candidates(anchor_option, grid_axis)
+                if preview and heading_pairs:
+                    start_heading, end_heading = heading_pairs[0]
+                    route_options = [self._route_drawn_anchors(anchor_option, (start_heading, end_heading))]
+                else:
+                    route_options = [self._route_drawn_anchors(anchor_option)]
+                    for start_heading, end_heading in heading_pairs[:2]:
+                        route_options.append(self._route_drawn_anchors(anchor_option, (start_heading, end_heading)))
+
+                for routed in route_options:
+                    if routed.fallback_segment_count or len(routed.geometry) < 2:
+                        continue
+
+                    fit_score, max_deviation = route_fit_metrics(points, routed.geometry)
+                    length_ratio = route_length_ratio(points, routed.distance_miles)
+                    extra_revisits = max(0, _route_revisit_count(routed.geometry) - target_revisits)
+                    extra_u_turns = max(0, _u_turn_count(routed) - target_reversals)
+                    score = (
+                        fit_score
+                        + max(0, length_ratio - 1) * 0.22
+                        + extra_revisits * 0.4
+                        + extra_u_turns * 0.45
+                    )
+                    candidates.append((score, max_deviation, length_ratio, extra_revisits, extra_u_turns, routed))
+
+        if not candidates:
+            return _failed_drawn_route(points, "Valhalla could not route through the defining bicycle anchors.")
+
+        target_length = _polyline_distance_miles(points)
+        # A city block of lateral drift is often the cleanest legal bicycle option.
+        # Scale the allowance for longer drawings without accepting broad detours.
+        allowed_drift = max(0.22, min(0.30, target_length * 0.06))
+        acceptable = [
+            candidate
+            for candidate in candidates
+            if candidate[1] <= allowed_drift
+            and candidate[2] <= 2.15
+            and candidate[3] <= 1
+            and candidate[4] == 0
+        ]
+        if not acceptable:
+            _, max_deviation, length_ratio, extra_revisits, _, _ = min(
+                candidates,
+                key=lambda candidate: (candidate[0], candidate[5].distance_miles),
+            )
+            return _failed_drawn_route(
+                points,
+                "The bicycle network would add a large detour or unintended loop "
+                f"({max_deviation:.2f} mi drift, {length_ratio:.1f}x distance, {extra_revisits} extra loops). "
+                "Adjust the line toward nearby streets.",
+            )
+
+        _, max_deviation, length_ratio, extra_revisits, _, routed = min(
+            acceptable,
+            key=lambda candidate: (candidate[0], candidate[5].distance_miles),
+        )
+
+        warnings = list(routed.warnings)
+        if max_deviation > 0.09 or length_ratio > 1.5 or extra_revisits:
+            warnings.append("The bicycle network changes part of the drawing; compare the black route with the red guide.")
+        return RoutedRoute(
+            geometry=routed.geometry,
+            distance_miles=routed.distance_miles,
+            duration_seconds=routed.duration_seconds,
+            maneuvers=routed.maneuvers,
+            warnings=_dedupe(warnings),
+            fallback_segment_count=0,
+        )
+
     def route_through(self, points: list[Coordinates]) -> RoutedRoute:
+        return self._route_through_locations(points)
+
+    def _route_drawn_anchors(
+        self,
+        points: list[Coordinates],
+        endpoint_headings: tuple[float, float] | None = None,
+    ) -> RoutedRoute:
+        return self._route_through_locations(points, endpoint_headings, internal_type="break_through")
+
+    def _route_through_locations(
+        self,
+        points: list[Coordinates],
+        endpoint_headings: tuple[float, float] | None = None,
+        internal_type: str = "through",
+    ) -> RoutedRoute:
+        locations = [
+            {
+                "lat": point.lat,
+                "lon": point.lon,
+                "type": "break" if index in (0, len(points) - 1) else internal_type,
+            }
+            for index, point in enumerate(points)
+        ]
+        if endpoint_headings:
+            for location, heading in zip((locations[0], locations[-1]), endpoint_headings):
+                location.update({"heading": round(heading), "heading_tolerance": 28, "radius": 100})
         payload = {
-            "locations": [
-                {
-                    "lat": point.lat,
-                    "lon": point.lon,
-                    "type": "break" if index in (0, len(points) - 1) else "through",
-                }
-                for index, point in enumerate(points)
-            ],
+            "locations": locations,
             "costing": "bicycle",
             "costing_options": {
                 "bicycle": {
@@ -171,7 +288,7 @@ class ValhallaRoutingProvider:
                 distance_miles=fallback_distance,
                 duration_seconds=round((fallback_distance / 10) * 3600),
                 maneuvers=[],
-                warnings=[f"Valhalla could not route through the outline anchors ({error.__class__.__name__})."],
+                warnings=[f"Valhalla could not route through the ordered anchors ({error.__class__.__name__})."],
                 fallback_segment_count=1,
             )
 
@@ -466,6 +583,171 @@ def _merge_geometry(existing: list[Coordinates], next_geometry: list[Coordinates
 
 def _polyline_distance_miles(points: list[Coordinates]) -> float:
     return sum(_distance_miles(a, b) for a, b in zip(points, points[1:]))
+
+
+def _drawing_tolerances(points: list[Coordinates]) -> tuple[float, float, float]:
+    length = _polyline_distance_miles(points)
+    base = max(0.012, min(0.035, length / 140))
+    return base, base * 2.4, base * 5
+
+
+def _simplify_drawn_trace(points: list[Coordinates], tolerance_miles: float, max_anchors: int = 22) -> list[Coordinates]:
+    if len(points) <= 2:
+        return list(points)
+
+    cleaned = [points[0]]
+    for point in points[1:-1]:
+        if _distance_miles(cleaned[-1], point) >= 0.006:
+            cleaned.append(point)
+    if not _same_coordinate(cleaned[-1], points[-1]):
+        cleaned.append(points[-1])
+    if len(cleaned) <= 2:
+        return cleaned
+
+    latitude = sum(point.lat for point in cleaned) / len(cleaned)
+    projected = [_project_miles(point, latitude) for point in cleaned]
+    tolerance = tolerance_miles
+    selected = _rdp_indexes(projected, tolerance)
+    while len(selected) > max_anchors:
+        tolerance *= 1.35
+        selected = _rdp_indexes(projected, tolerance)
+    return [cleaned[index] for index in selected]
+
+
+def _rdp_indexes(points: list[tuple[float, float]], tolerance: float) -> list[int]:
+    selected = {0, len(points) - 1}
+
+    def visit(start_index: int, end_index: int) -> None:
+        start = points[start_index]
+        end = points[end_index]
+        furthest_index = -1
+        furthest_distance = 0.0
+        for index in range(start_index + 1, end_index):
+            distance = _point_segment_distance(points[index], start, end)
+            if distance > furthest_distance:
+                furthest_distance = distance
+                furthest_index = index
+        if furthest_index >= 0 and furthest_distance > tolerance:
+            selected.add(furthest_index)
+            visit(start_index, furthest_index)
+            visit(furthest_index, end_index)
+
+    visit(0, len(points) - 1)
+    return sorted(selected)
+
+
+def _anchor_variants(anchors: list[Coordinates]) -> list[list[Coordinates]]:
+    variants = [anchors]
+    if len(anchors) > 5:
+        variants.append([anchors[0], *anchors[2:-1:2], anchors[-1]])
+        variants.append([anchors[0], *anchors[1:-1:2], anchors[-1]])
+    return variants
+
+
+def _project_miles(point: Coordinates, latitude: float) -> tuple[float, float]:
+    return point.lon * 69 * math.cos(math.radians(latitude)), point.lat * 69
+
+
+def _point_segment_distance(point: tuple[float, float], start: tuple[float, float], end: tuple[float, float]) -> float:
+    delta_x = end[0] - start[0]
+    delta_y = end[1] - start[1]
+    length_squared = delta_x * delta_x + delta_y * delta_y
+    if length_squared == 0:
+        return math.dist(point, start)
+    ratio = max(0, min(1, ((point[0] - start[0]) * delta_x + (point[1] - start[1]) * delta_y) / length_squared))
+    closest = (start[0] + ratio * delta_x, start[1] + ratio * delta_y)
+    return math.dist(point, closest)
+
+
+def _route_revisit_count(points: list[Coordinates], cell_miles: float = 0.025) -> int:
+    if len(points) < 3:
+        return 0
+    latitude = sum(point.lat for point in points) / len(points)
+    seen_at_distance: dict[tuple[int, int], float] = {}
+    distance_along = 0.0
+    revisits = 0
+    previous = points[0]
+    for point in points:
+        distance_along += _distance_miles(previous, point)
+        previous = point
+        x, y = _project_miles(point, latitude)
+        cell = (round(x / cell_miles), round(y / cell_miles))
+        prior_distance = seen_at_distance.get(cell)
+        if prior_distance is not None and distance_along - prior_distance > 0.16:
+            revisits += 1
+            seen_at_distance[cell] = distance_along
+        elif prior_distance is None:
+            seen_at_distance[cell] = distance_along
+    return revisits
+
+
+def _endpoint_heading_candidates(points: list[Coordinates], grid_axis: float) -> list[tuple[float, float]]:
+    if len(points) < 2:
+        return []
+    start_bearing = _bearing(points[0], points[1])
+    end_bearing = _bearing(points[-2], points[-1])
+    start_axes = _ordered_grid_headings(grid_axis, start_bearing)
+    end_axes = _ordered_grid_headings(grid_axis, end_bearing)
+    return _dedupe_pairs(
+        [
+            (start_axes[0], end_axes[0]),
+            (start_axes[1], end_axes[0]),
+            (start_axes[0], end_axes[1]),
+        ]
+    )
+
+
+def _ordered_grid_headings(grid_axis: float, desired_bearing: float) -> tuple[float, float]:
+    first_axis = _orient_heading(grid_axis, desired_bearing)
+    second_axis = _orient_heading(grid_axis + 90, desired_bearing)
+    return tuple(sorted((first_axis, second_axis), key=lambda heading: _angle_difference(heading, desired_bearing)))
+
+
+def _orient_heading(axis: float, desired_bearing: float) -> float:
+    forward = axis % 360
+    reverse = (axis + 180) % 360
+    return forward if _angle_difference(forward, desired_bearing) <= _angle_difference(reverse, desired_bearing) else reverse
+
+
+def _bearing(start: Coordinates, end: Coordinates) -> float:
+    latitude = math.radians((start.lat + end.lat) / 2)
+    east = (end.lon - start.lon) * math.cos(latitude)
+    north = end.lat - start.lat
+    return math.degrees(math.atan2(east, north)) % 360
+
+
+def _angle_difference(first: float, second: float) -> float:
+    return abs((first - second + 180) % 360 - 180)
+
+
+def _sharp_reversal_count(points: list[Coordinates]) -> int:
+    reversals = 0
+    for previous, current, following in zip(points, points[1:], points[2:]):
+        incoming = _bearing(previous, current)
+        outgoing = _bearing(current, following)
+        if _angle_difference(incoming, outgoing) > 150:
+            reversals += 1
+    return reversals
+
+
+def _u_turn_count(route: RoutedRoute) -> int:
+    return sum("u-turn" in maneuver.instruction.lower() for maneuver in route.maneuvers)
+
+
+def _dedupe_pairs(values: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    return list(dict.fromkeys((round(first, 1), round(second, 1)) for first, second in values))
+
+
+def _failed_drawn_route(points: list[Coordinates], warning: str) -> RoutedRoute:
+    distance = _polyline_distance_miles(points)
+    return RoutedRoute(
+        geometry=points,
+        distance_miles=distance,
+        duration_seconds=round((distance / 10) * 3600),
+        maneuvers=[],
+        warnings=[warning],
+        fallback_segment_count=1,
+    )
 
 
 def _distance_miles(a: Coordinates, b: Coordinates) -> float:

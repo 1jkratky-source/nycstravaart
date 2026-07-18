@@ -83,7 +83,7 @@ def test_no_route_response_never_draws_a_straight_fallback(monkeypatch):
     class NoRouteProvider:
         name = "valhalla"
 
-        def trace(self, waypoints):
+        def snap_drawn_trace(self, waypoints, preview=False):
             return RoutedRoute(
                 geometry=[waypoints[0], waypoints[1]],
                 distance_miles=0.4,

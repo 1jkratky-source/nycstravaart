@@ -11,7 +11,7 @@ import type {
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export function snapBicycleTrace(payload: SnapTraceRequest) {
-  return postJson<SnapSegmentResponse>("/routes/snap", payload, 15000);
+  return postJson<SnapSegmentResponse>("/routes/snap", payload, 30000);
 }
 
 export function finalizeRoute(payload: FinalizeRouteRequest) {

@@ -2,7 +2,15 @@ import httpx
 from typing import Optional
 
 from app.schemas.routes import Coordinates
-from app.services.routing import ValhallaRoutingProvider, _dominant_grid_axis, coordinates_to_geojson
+from app.services.routing import (
+    RoutedRoute,
+    ValhallaRoutingProvider,
+    _anchor_variants,
+    _dominant_grid_axis,
+    _route_revisit_count,
+    _simplify_drawn_trace,
+    coordinates_to_geojson,
+)
 
 
 def test_valhalla_uses_ordered_bicycle_segments_for_one_way_behavior():
@@ -163,6 +171,142 @@ def test_trace_route_uses_bicycle_map_matching():
     assert payload["costing"] == "bicycle"
     assert payload["shape_match"] == "map_snap"
     assert result.distance_miles == 0.8
+
+
+def test_pencil_preview_routes_through_simplified_bicycle_anchors_instead_of_map_matching(monkeypatch):
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = _json(request)
+        requests.append((request.url.path, payload))
+        points = [Coordinates(lat=point["lat"], lon=point["lon"]) for point in payload["locations"]]
+        return httpx.Response(200, json=_valhalla_response(points, "Bike through pencil anchors"))
+
+    provider = ValhallaRoutingProvider(base_url="http://valhalla.test", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(provider, "grid_bearing", lambda center: 29)
+    points = [
+        Coordinates(lat=40.0, lon=-73.0),
+        Coordinates(lat=40.0005, lon=-73.0),
+        Coordinates(lat=40.001, lon=-73.0),
+        Coordinates(lat=40.001, lon=-73.0005),
+        Coordinates(lat=40.001, lon=-73.001),
+    ]
+
+    result = provider.snap_drawn_trace(points, preview=True)
+
+    assert len(requests) == 1
+    path, payload = requests[0]
+    assert path == "/route"
+    assert payload["costing"] == "bicycle"
+    assert "shape" not in payload
+    assert len(payload["locations"]) < len(points)
+    assert payload["locations"][0]["type"] == "break"
+    assert payload["locations"][-1]["type"] == "break"
+    assert payload["locations"][1]["type"] == "break_through"
+    assert payload["locations"][0]["heading_tolerance"] == 28
+    assert result.fallback_segment_count == 0
+
+
+def test_drawn_trace_simplification_preserves_a_defining_corner():
+    points = [
+        Coordinates(lat=40.0, lon=-73.0),
+        Coordinates(lat=40.001, lon=-73.0),
+        Coordinates(lat=40.002, lon=-73.0),
+        Coordinates(lat=40.002, lon=-73.001),
+        Coordinates(lat=40.002, lon=-73.002),
+    ]
+
+    anchors = _simplify_drawn_trace(points, tolerance_miles=0.02)
+
+    assert anchors == [points[0], points[2], points[-1]]
+
+
+def test_anchor_variants_keep_ordered_endpoints_while_thinning_impossible_turns():
+    anchors = [Coordinates(lat=40 + index / 1000, lon=-73 - index / 1000) for index in range(8)]
+
+    variants = _anchor_variants(anchors)
+
+    assert len(variants) == 3
+    assert all(variant[0] == anchors[0] and variant[-1] == anchors[-1] for variant in variants)
+    assert variants[1][1:-1] == anchors[2:-1:2]
+    assert variants[2][1:-1] == anchors[1:-1:2]
+
+
+def test_drawn_trace_rejects_a_large_unintended_navigation_loop(monkeypatch):
+    points = [
+        Coordinates(lat=40.0, lon=-73.0),
+        Coordinates(lat=40.002, lon=-73.0),
+        Coordinates(lat=40.002, lon=-73.002),
+    ]
+    loop = [
+        points[0],
+        Coordinates(lat=40.01, lon=-73.01),
+        points[0],
+        points[-1],
+    ]
+    provider = ValhallaRoutingProvider(base_url="http://valhalla.test")
+    monkeypatch.setattr(
+        provider,
+        "_route_drawn_anchors",
+        lambda anchors, endpoint_headings=None: RoutedRoute(
+            geometry=loop,
+            distance_miles=3.0,
+            duration_seconds=900,
+            maneuvers=[],
+            warnings=[],
+        ),
+    )
+
+    result = provider.snap_drawn_trace(points)
+
+    assert result.fallback_segment_count == 1
+    assert "unintended loop" in result.warnings[0]
+
+
+def test_drawn_trace_chooses_a_clean_candidate_when_the_closest_option_has_a_loop(monkeypatch):
+    points = [
+        Coordinates(lat=40.0, lon=-73.0),
+        Coordinates(lat=40.002, lon=-73.0),
+        Coordinates(lat=40.002, lon=-73.002),
+    ]
+    loop = [points[0], Coordinates(lat=40.003, lon=-73.001), points[0], points[-1]]
+    provider = ValhallaRoutingProvider(base_url="http://valhalla.test")
+    monkeypatch.setattr(provider, "grid_bearing", lambda center: 29)
+
+    def route_candidate(anchors, endpoint_headings=None):
+        geometry = points if endpoint_headings else loop
+        return RoutedRoute(
+            geometry=geometry,
+            distance_miles=0.35,
+            duration_seconds=120,
+            maneuvers=[],
+            warnings=[],
+        )
+
+    monkeypatch.setattr(provider, "_route_drawn_anchors", route_candidate)
+
+    result = provider.snap_drawn_trace(points)
+
+    assert result.fallback_segment_count == 0
+    assert result.geometry == points
+
+
+def test_route_revisit_detection_distinguishes_a_loop_from_a_clean_line():
+    clean = [
+        Coordinates(lat=40.0, lon=-73.0),
+        Coordinates(lat=40.002, lon=-73.0),
+        Coordinates(lat=40.004, lon=-73.0),
+    ]
+    loop = [
+        Coordinates(lat=40.0, lon=-73.0),
+        Coordinates(lat=40.0, lon=-73.004),
+        Coordinates(lat=40.004, lon=-73.004),
+        Coordinates(lat=40.004, lon=-73.0),
+        Coordinates(lat=40.0, lon=-73.0),
+    ]
+
+    assert _route_revisit_count(clean) == 0
+    assert _route_revisit_count(loop) >= 1
 
 
 def test_route_through_uses_one_bicycle_request_with_ordered_anchors():

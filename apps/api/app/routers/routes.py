@@ -86,7 +86,7 @@ def generate_shape_route(request: GeneratedRouteRequest) -> GeneratedRouteRespon
 
 @router.post("/snap", response_model=SnapSegmentResponse)
 def snap_bicycle_trace(request: SnapTraceRequest) -> SnapSegmentResponse:
-    routed = get_routing_provider().trace(request.points)
+    routed = get_routing_provider().snap_drawn_trace(request.points, preview=request.preview)
     snapped = routed.fallback_segment_count == 0 and len(routed.geometry) >= 2
 
     if not snapped:

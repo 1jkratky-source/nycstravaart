@@ -16,6 +16,7 @@ export type ManeuverInstruction = {
 
 export type SnapTraceRequest = {
   points: Coordinates[];
+  preview?: boolean;
 };
 
 export type SnapSegmentResponse = {

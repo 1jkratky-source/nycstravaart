@@ -21,6 +21,7 @@ class ManeuverInstruction(BaseModel):
 
 class SnapTraceRequest(BaseModel):
     points: list[Coordinates] = Field(min_length=2, max_length=120)
+    preview: bool = False
 
     @field_validator("points")
     @classmethod
