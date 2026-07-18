@@ -2,6 +2,7 @@ services:
   - type: web
     name: bike-art-api
     runtime: docker
+    plan: free
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     healthCheckPath: /health
@@ -14,4 +15,3 @@ services:
         value: "12"
       - key: BIKE_ART_CORS_ORIGINS
         sync: false
-
