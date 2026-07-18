@@ -1,0 +1,82 @@
+export type Coordinates = {
+  lat: number;
+  lon: number;
+};
+
+export type GeoJsonLineString = {
+  type: "LineString";
+  coordinates: number[][];
+};
+
+export type ManeuverInstruction = {
+  instruction: string;
+  distanceMiles: number;
+  durationSeconds: number;
+};
+
+export type SnapTraceRequest = {
+  points: Coordinates[];
+};
+
+export type SnapSegmentResponse = {
+  snapped: boolean;
+  costing: "bicycle";
+  geometry: Coordinates[];
+  geojson: GeoJsonLineString;
+  distanceMiles: number;
+  durationSeconds: number;
+  maneuvers: ManeuverInstruction[];
+  warnings: string[];
+};
+
+export type FinalizeRouteRequest = {
+  geometry: Coordinates[];
+  distanceMiles: number;
+  durationSeconds: number;
+  maneuvers: ManeuverInstruction[];
+  warnings: string[];
+};
+
+export type RouteCandidate = {
+  id: string;
+  name: string;
+  distanceMiles: number;
+  durationSeconds: number;
+  estimatedRideMinutes: number;
+  start: Coordinates;
+  end: Coordinates;
+  geometry: Coordinates[];
+  geojson: GeoJsonLineString;
+  maneuvers: ManeuverInstruction[];
+  warnings: string[];
+  gpxUrl: string;
+};
+
+export type FinalizeRouteResponse = {
+  route: RouteCandidate;
+};
+
+export type GeneratedRouteRequest = {
+  start: Coordinates;
+  startLabel: string;
+  shapePrompt: string;
+};
+
+export type GeneratedRouteResponse = {
+  shapeName: string;
+  route: RouteCandidate;
+};
+
+export type PlaceSuggestion = Coordinates & {
+  label: string;
+};
+
+export function mergeRouteGeometry(existing: Coordinates[], segment: Coordinates[]): Coordinates[] {
+  if (existing.length === 0) return [...segment];
+  if (segment.length === 0) return [...existing];
+
+  const tail = existing[existing.length - 1];
+  const head = segment[0];
+  const joinsExactly = Math.abs(tail.lat - head.lat) < 0.000001 && Math.abs(tail.lon - head.lon) < 0.000001;
+  return joinsExactly ? [...existing, ...segment.slice(1)] : [...existing, ...segment];
+}

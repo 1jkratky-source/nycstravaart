@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: bike-art-api
+    runtime: docker
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: BIKE_ART_ROUTING_PROVIDER
+        value: valhalla
+      - key: BIKE_ART_VALHALLA_URL
+        value: https://valhalla1.openstreetmap.de
+      - key: BIKE_ART_VALHALLA_TIMEOUT_SECONDS
+        value: "12"
+      - key: BIKE_ART_CORS_ORIGINS
+        sync: false
+

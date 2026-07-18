@@ -1,0 +1,30 @@
+{
+  "name": "bike-art",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/shared"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @bike-art/web",
+    "dev:web": "npm run dev --workspace @bike-art/web",
+    "build": "npm run build --workspace @bike-art/shared && npm run build --workspace @bike-art/web",
+    "build:web": "npm run build --workspace @bike-art/web",
+    "build:shared": "npm run build --workspace @bike-art/shared",
+    "test:shared": "npm run test --workspace @bike-art/shared",
+    "typecheck": "npm run build --workspace @bike-art/shared && npm run typecheck --workspace @bike-art/web",
+    "docker:up": "docker compose up --build",
+    "docker:down": "docker compose down"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^20.14.9",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "autoprefixer": "^10.4.19",
+    "postcss": "^8.4.39",
+    "tailwindcss": "^3.4.6",
+    "typescript": "^5.5.2"
+  }
+}

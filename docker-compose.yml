@@ -1,0 +1,46 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      BIKE_ART_CORS_ORIGINS: '["http://localhost:3000"]'
+      BIKE_ART_DATABASE_URL: postgresql://bike_art:bike_art@db:5432/bike_art
+      BIKE_ART_ROUTING_PROVIDER: valhalla
+      BIKE_ART_VALHALLA_URL: https://valhalla1.openstreetmap.de
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: bike_art
+      POSTGRES_USER: bike_art
+      POSTGRES_PASSWORD: bike_art
+    ports:
+      - "5432:5432"
+    volumes:
+      - bike_art_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bike_art -d bike_art"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  bike_art_pgdata:
