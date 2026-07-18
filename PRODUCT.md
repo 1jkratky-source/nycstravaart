@@ -1,6 +1,11 @@
 # Bike Art
 
-Bike Art creates a single bicycle-navigable GPS art route from a starting point and a simple shape description.
+Bike Art creates a single bicycle-navigable GPS art route from either a simple shape description or a freehand map drawing.
+
+## Creation modes
+
+- **Generate:** choose a map area and request a simple outline shape.
+- **Draw:** activate the pencil and draw one continuous line. The red guide remains visible while Valhalla progressively returns the black bicycle-navigable match. Releasing the pointer finalizes the endpoint and enables GPX export; step back and clear remain available for correction.
 
 ## Core workflow
 
@@ -37,7 +42,7 @@ If Valhalla cannot produce a continuous bicycle match, the API rejects the resul
 
 ## Architecture
 
-- `apps/web`: Next.js, TypeScript, MapLibre GL, location search, generation state, route display, GPX action
+- `apps/web`: Next.js, TypeScript, MapLibre GL, location search, shape generation, pencil drawing, route display, GPX action
 - `apps/api`: FastAPI, procedural outline placement, Valhalla bicycle map matching, Nominatim search, GPX generation
 - `packages/shared`: shared route contracts and geometry utilities
 - PostgreSQL/PostGIS: retained for future route persistence and spatial analysis

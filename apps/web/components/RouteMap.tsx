@@ -9,6 +9,7 @@ type RouteMapProps = {
   center: Coordinates;
   drawingEnabled: boolean;
   endPoint?: Coordinates;
+  fitRoute?: boolean;
   onDrawEnd: (point: Coordinates) => void;
   onDrawPoint: (point: Coordinates) => void;
   onDrawStart: (point: Coordinates) => void;
@@ -49,6 +50,7 @@ export function RouteMap({
   center,
   drawingEnabled,
   endPoint,
+  fitRoute = true,
   onDrawEnd,
   onDrawPoint,
   onDrawStart,
@@ -211,7 +213,7 @@ export function RouteMap({
         });
       }
 
-      if (snappedGeometry.length > 1) {
+      if (fitRoute && snappedGeometry.length > 1) {
         const signature = `${snappedGeometry.length}:${snappedGeometry[0].lat}:${snappedGeometry[0].lon}:${snappedGeometry.at(-1)?.lat}:${snappedGeometry.at(-1)?.lon}`;
         if (signature !== fittedRouteRef.current) {
           fittedRouteRef.current = signature;
@@ -231,7 +233,7 @@ export function RouteMap({
     return () => {
       map.off("load", update);
     };
-  }, [endPoint, rawGeometry, snappedGeometry, startPoint]);
+  }, [endPoint, fitRoute, rawGeometry, snappedGeometry, startPoint]);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-road">

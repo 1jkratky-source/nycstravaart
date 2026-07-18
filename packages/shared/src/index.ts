@@ -80,3 +80,9 @@ export function mergeRouteGeometry(existing: Coordinates[], segment: Coordinates
   const joinsExactly = Math.abs(tail.lat - head.lat) < 0.000001 && Math.abs(tail.lon - head.lon) < 0.000001;
   return joinsExactly ? [...existing, ...segment.slice(1)] : [...existing, ...segment];
 }
+
+export function sampleRouteTrace(points: Coordinates[], limit = 120): Coordinates[] {
+  if (points.length <= limit) return [...points];
+  if (limit < 2) throw new Error("route trace limit must be at least two points");
+  return Array.from({ length: limit }, (_, index) => points[Math.round((index * (points.length - 1)) / (limit - 1))]);
+}

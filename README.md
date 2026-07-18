@@ -1,11 +1,11 @@
 # Bike Art
 
-Choose a start, name a simple shape, and generate one bicycle-navigable GPS art route. The hidden outline is placed with the selected start on its edge, then map-matched to OpenStreetMap bicycle navigation through Valhalla.
+Create bicycle-navigable GPS art in two modes: generate a simple named outline, or draw directly on the map with a pencil. Pencil strokes are progressively map-matched to OpenStreetMap bicycle navigation through Valhalla and become exportable GPX routes when the stroke ends.
 
 ## Project structure
 
 ```text
-apps/web        Next.js map, search, generation state, and export UI
+apps/web        Next.js map, search, shape generation, pencil drawing, and export UI
 apps/api        FastAPI outline placement, Valhalla routing, search, and GPX
 packages/shared Shared TypeScript route contracts
 ```
