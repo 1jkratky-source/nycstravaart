@@ -3,13 +3,16 @@ from app.schemas.routes import Coordinates
 from app.services.outline_generation import (
     SUPPORTED_OUTLINES,
     generate_outline,
+    generate_pixel_route,
     generate_route_anchors,
     parse_shape_name,
+    pixel_outline,
     outline_anchor_options,
     route_anchors,
     route_fit_metrics,
     route_length_ratio,
 )
+from app.services.street_grid import fallback_street_grid
 
 
 @pytest.mark.parametrize("shape", SUPPORTED_OUTLINES)
@@ -102,3 +105,25 @@ def test_route_length_ratio_exposes_navigation_loops():
     ratio = route_length_ratio(outline, routed_distance_miles=8)
 
     assert ratio > 1.65
+
+
+@pytest.mark.parametrize("shape", SUPPORTED_OUTLINES)
+def test_every_pixel_outline_is_closed_and_four_connected(shape):
+    points = pixel_outline(shape)
+
+    assert points[0] == points[-1]
+    assert 20 <= len(points) <= 80
+    assert all(abs(first[0] - second[0]) + abs(first[1] - second[1]) == 1 for first, second in zip(points, points[1:]))
+
+
+def test_pixel_route_uses_local_block_dimensions_and_keeps_start_on_outline():
+    start = Coordinates(lat=40.733, lon=-73.997)
+    grid = fallback_street_grid(start, axis_degrees=29)
+
+    shape_name, target, anchors = generate_pixel_route("cat", start, grid, half_size_miles=0.55)
+
+    assert shape_name == "cat"
+    assert target[0] == start == target[-1]
+    assert anchors[0] == start == anchors[-1]
+    assert len(anchors) <= 20
+    assert len(target) > len(anchors)

@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     routing_provider: str = "valhalla"
     valhalla_url: str = "https://valhalla1.openstreetmap.de"
     valhalla_timeout_seconds: float = 8.0
+    overpass_url: str = "https://z.overpass-api.de/api/interpreter"
+    overpass_timeout_seconds: float = 25.0
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="BIKE_ART_")
 

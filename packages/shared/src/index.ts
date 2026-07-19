@@ -65,6 +65,7 @@ export type GeneratedRouteRequest = {
   start: Coordinates;
   startLabel: string;
   shapePrompt: string;
+  costing?: RoutingCosting;
 };
 
 export type GeneratedRouteResponse = {

@@ -122,7 +122,8 @@ export function Planner() {
     const request = generateShapeRoute({
       start: { lat: selectedPlace.lat, lon: selectedPlace.lon },
       startLabel: selectedPlace.label,
-      shapePrompt: shapePrompt.trim()
+      shapePrompt: shapePrompt.trim(),
+      costing: routingCosting
     });
 
     try {
@@ -314,17 +315,19 @@ export function Planner() {
               <p className="mt-2 text-[10px] font-bold uppercase text-stone">Heart / Cat / Fish / Star / Cup / Flower</p>
             </>
           ) : (
-            <div className="mt-3 border border-border bg-cream p-2">
-              <div className="flex items-center justify-between">
-                <p className="text-[9px] font-black uppercase text-stone">Routing mode</p>
-                <p className="text-[9px] font-black uppercase text-stone">{isSnapping ? "Working" : snappedGeometry.length > 1 ? "Matched" : "Live snap"}</p>
-              </div>
-              <div className="mt-2 grid h-9 grid-cols-2 border border-border bg-white p-0.5">
-                <RoutingButton active={routingCosting === "pedestrian"} disabled={isSnapping || drawingEnabled} icon={<Footprints size={14} />} label="Walk" onClick={() => changeRoutingCosting("pedestrian")} />
-                <RoutingButton active={routingCosting === "bicycle"} disabled={isSnapping || drawingEnabled} icon={<Bike size={14} />} label="Bike" onClick={() => changeRoutingCosting("bicycle")} />
-              </div>
+            <div className="mt-3 border border-border bg-cream px-3 py-2">
+              <p className="text-[9px] font-black uppercase text-stone">Live snap</p>
+              <p className="mt-1 text-xs font-black uppercase">{isSnapping ? "Working" : snappedGeometry.length > 1 ? "Matched" : "Ready"}</p>
             </div>
           )}
+
+          <div className="mt-3 border border-border bg-cream p-2">
+            <p className="text-[9px] font-black uppercase text-stone">Routing mode</p>
+            <div className="mt-2 grid h-9 grid-cols-2 border border-border bg-white p-0.5">
+              <RoutingButton active={routingCosting === "pedestrian"} disabled={busy || drawingEnabled} icon={<Footprints size={14} />} label="Walk" onClick={() => changeRoutingCosting("pedestrian")} />
+              <RoutingButton active={routingCosting === "bicycle"} disabled={busy || drawingEnabled} icon={<Bike size={14} />} label="Bike" onClick={() => changeRoutingCosting("bicycle")} />
+            </div>
+          </div>
 
           {error ? <p className="mt-3 border-l-2 border-accent pl-2 text-xs font-bold text-accent">{error}</p> : null}
 

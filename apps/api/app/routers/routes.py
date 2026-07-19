@@ -11,14 +11,14 @@ from app.schemas.routes import (
 )
 from app.services.gpx import build_gpx
 from app.services.outline_generation import (
-    generate_outline,
-    generate_route_anchors,
-    outline_anchor_options,
+    generate_pixel_route,
+    pixel_anchor_options,
     route_fit_metrics,
     route_length_ratio,
 )
 from app.services.route_store import get_stored_route, store_routes
-from app.services.routing import coordinates_to_geojson, get_routing_provider
+from app.services.routing import coordinates_to_geojson, get_routing_provider, route_revisit_count
+from app.services.street_grid import StreetGrid, fallback_street_grid, load_street_grid
 from fastapi import APIRouter, HTTPException, Response
 
 router = APIRouter()
@@ -30,43 +30,76 @@ def generate_shape_route(request: GeneratedRouteRequest) -> GeneratedRouteRespon
         provider = get_routing_provider()
         attempts = []
         shape_name = ""
-        grid_axis = provider.grid_bearing(request.start)
-        base_rotations = (-grid_axis,)
-        for latitude_scale in (0.0075, 0.0105):
-            for rotation in base_rotations:
-                for anchor_index in outline_anchor_options(request.shapePrompt):
-                    shape_name, target_outline = generate_outline(
-                        request.shapePrompt,
-                        request.start,
-                        rotation_degrees=rotation,
-                        anchor_index=anchor_index,
-                        latitude_scale=latitude_scale,
-                    )
-                    _, anchors = generate_route_anchors(
-                        request.shapePrompt,
-                        request.start,
-                        rotation_degrees=rotation,
-                        anchor_index=anchor_index,
-                        latitude_scale=latitude_scale,
-                    )
-                    routed_attempt = provider.route_through(anchors)
-                    if routed_attempt.fallback_segment_count == 0 and len(routed_attempt.geometry) >= 2:
-                        fit_score, max_deviation = route_fit_metrics(target_outline, routed_attempt.geometry)
-                        length_ratio = route_length_ratio(target_outline, routed_attempt.distance_miles)
-                        combined_score = fit_score + max(0, length_ratio - 1) * 0.35
-                        attempts.append((combined_score, max_deviation, length_ratio, routed_attempt))
-        if not attempts:
-            raise ValueError("The bicycle network could not match that outline here. Try another start or a simpler shape.")
-        _, max_deviation, length_ratio, routed = min(attempts, key=lambda attempt: (attempt[0], attempt[3].distance_miles))
-        if max_deviation > 0.10 or length_ratio > 1.65:
-            raise ValueError(
-                f"The streets near this start cannot preserve a recognizable {shape_name} outline. Try moving the start a few blocks."
-            )
+        if provider.name == "mock":
+            grid = fallback_street_grid(request.start, provider.grid_bearing(request.start))
+        else:
+            grid = load_street_grid(request.start)
+            if grid.source == "estimated":
+                grid = StreetGrid(
+                    axis_degrees=provider.grid_bearing(request.start),
+                    axis_step_miles=grid.axis_step_miles,
+                    cross_step_miles=grid.cross_step_miles,
+                    intersections=[],
+                    source=grid.source,
+                )
 
-        route_id = f"{shape_name.replace(' ', '-')}-bike-route-{uuid4().hex[:8]}"
+        for half_size_miles in (0.45, 0.65):
+            x_cells = max(3, min(12, round(half_size_miles / grid.axis_step_miles)))
+            y_cells = max(3, min(12, round(half_size_miles / grid.cross_step_miles)))
+            for anchor_index in pixel_anchor_options(request.shapePrompt, x_cells, y_cells):
+                shape_name, target_outline, anchors = generate_pixel_route(
+                    request.shapePrompt,
+                    request.start,
+                    grid,
+                    anchor_index=anchor_index,
+                    half_size_miles=half_size_miles,
+                )
+                routed_attempt = provider.route_through(anchors, costing=request.costing)
+                if routed_attempt.fallback_segment_count == 0 and len(routed_attempt.geometry) >= 2:
+                    fit_score, max_deviation = route_fit_metrics(target_outline, routed_attempt.geometry)
+                    length_ratio = route_length_ratio(target_outline, routed_attempt.distance_miles)
+                    extra_revisits = max(
+                        0,
+                        route_revisit_count(routed_attempt.geometry) - route_revisit_count(target_outline),
+                    )
+                    has_u_turn = any("u-turn" in maneuver.instruction.lower() for maneuver in routed_attempt.maneuvers)
+                    combined_score = (
+                        fit_score
+                        + max(0, length_ratio - 1) * 0.28
+                        + extra_revisits * 0.45
+                        + (0.6 if has_u_turn else 0)
+                    )
+                    attempts.append(
+                        (combined_score, max_deviation, length_ratio, extra_revisits, has_u_turn, routed_attempt)
+                    )
+        if not attempts:
+            raise ValueError(
+                f"The {'walking' if request.costing == 'pedestrian' else 'bicycle'} network could not connect "
+                "the pixel outline here. Try another start or a simpler shape."
+            )
+        acceptable = [
+            attempt
+            for attempt in attempts
+            if attempt[1] <= 0.18 and attempt[2] <= 2.0 and attempt[3] <= 1 and not attempt[4]
+        ]
+        if not acceptable:
+            _, max_deviation, length_ratio, extra_revisits, _, _ = min(
+                attempts, key=lambda attempt: (attempt[0], attempt[5].distance_miles)
+            )
+            raise ValueError(
+                f"The local street grid cannot preserve a recognizable pixel {shape_name} "
+                f"({max_deviation:.2f} mi drift, {length_ratio:.1f}x distance, "
+                f"{extra_revisits} extra loops). Try moving the start a few blocks."
+            )
+        _, max_deviation, length_ratio, extra_revisits, _, routed = min(
+            acceptable, key=lambda attempt: (attempt[0], attempt[5].distance_miles)
+        )
+
+        activity = "walk" if request.costing == "pedestrian" else "bike"
+        route_id = f"{shape_name.replace(' ', '-')}-{activity}-route-{uuid4().hex[:8]}"
         route = RouteCandidate(
             id=route_id,
-            name=f"{shape_name.title()} Bike Route",
+            name=f"Pixel {shape_name.title()} {activity.title()} Route",
             distanceMiles=round(routed.distance_miles, 2),
             durationSeconds=routed.duration_seconds,
             estimatedRideMinutes=max(1, round(routed.duration_seconds / 60)),

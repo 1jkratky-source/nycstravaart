@@ -79,6 +79,7 @@ class GeneratedRouteRequest(BaseModel):
     start: Coordinates
     startLabel: str = Field(default="Selected start", min_length=1, max_length=160)
     shapePrompt: str = Field(min_length=1, max_length=60)
+    costing: RoutingCosting = "pedestrian"
 
 
 class GeneratedRouteResponse(BaseModel):

@@ -19,7 +19,7 @@ export function finalizeRoute(payload: FinalizeRouteRequest) {
 }
 
 export function generateShapeRoute(payload: GeneratedRouteRequest) {
-  return postJson<GeneratedRouteResponse>("/routes/generate", payload, 45000);
+  return postJson<GeneratedRouteResponse>("/routes/generate", payload, 120000);
 }
 
 export async function searchPlaces(query: string): Promise<PlaceSuggestion[]> {

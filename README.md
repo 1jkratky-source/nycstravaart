@@ -1,12 +1,12 @@
 # Bike Art
 
-Create GPS art in two modes: generate a simple named bicycle outline, or draw directly on the map with a pencil. Pencil strokes snap to OpenStreetMap walking navigation by default, with bicycle navigation available from the routing selector, and become exportable GPX routes when the stroke ends.
+Create walking or bicycle GPS art in two modes: generate a street-aligned pixel outline, or draw directly on the map with a pencil. Walking navigation is the default, bicycle navigation is available from the routing selector, and completed routes export as GPX.
 
 ## Project structure
 
 ```text
 apps/web        Next.js map, search, shape generation, pencil drawing, and export UI
-apps/api        FastAPI outline placement, Valhalla routing, search, and GPX
+apps/api        FastAPI OSM grid analysis, pixel placement, Valhalla routing, search, and GPX
 packages/shared Shared TypeScript route contracts
 ```
 
@@ -29,6 +29,7 @@ Start the API:
 cd apps/api
 BIKE_ART_ROUTING_PROVIDER=valhalla \
 BIKE_ART_VALHALLA_URL=https://valhalla1.openstreetmap.de \
+BIKE_ART_OVERPASS_URL=https://z.overpass-api.de/api/interpreter \
 PYTHONPATH=. .venv/bin/python -m uvicorn app.main:app --reload --port 8000
 ```
 
@@ -64,7 +65,7 @@ The recommended MVP deployment is:
 
 - **Netlify:** Next.js frontend
 - **Render:** FastAPI container
-- **Valhalla:** current public OSM demo endpoint for initial testing only
+- **Valhalla and Overpass:** public OSM-backed endpoints for initial testing only
 
 Netlify should not run the FastAPI service. Route generation makes several sequential Valhalla requests and GPX export currently relies on process memory, so a continuously running single-instance container is a better fit.
 
@@ -121,4 +122,5 @@ Redeploy the API, then generate a route and download its GPX from the Netlify si
 
 - Persist generated routes in PostgreSQL before scaling the API beyond one instance.
 - Run a private Valhalla service or use a supported OSM-based Valhalla provider before inviting significant traffic; the public endpoint has no application-specific availability guarantee.
+- Cache OSM street grids in PostGIS and use a supported Overpass provider before increasing generation traffic.
 - Give Nominatim a production contact email/User-Agent and add caching or move to a managed OSM geocoder before increasing search traffic.

@@ -36,7 +36,7 @@ class RoutingProvider(Protocol):
     ) -> RoutedRoute:
         ...
 
-    def route_through(self, points: list[Coordinates]) -> RoutedRoute:
+    def route_through(self, points: list[Coordinates], costing: RoutingCosting = "bicycle") -> RoutedRoute:
         ...
 
     def grid_bearing(self, center: Coordinates, costing: RoutingCosting = "bicycle") -> float:
@@ -87,8 +87,8 @@ class MockRoutingProvider:
             warnings=[],
         )
 
-    def route_through(self, points: list[Coordinates]) -> RoutedRoute:
-        return self.route(points)
+    def route_through(self, points: list[Coordinates], costing: RoutingCosting = "bicycle") -> RoutedRoute:
+        return self.snap_drawn_trace(points, costing=costing)
 
     def grid_bearing(self, center: Coordinates, costing: RoutingCosting = "bicycle") -> float:
         return 0
@@ -265,8 +265,8 @@ class ValhallaRoutingProvider:
             fallback_segment_count=0,
         )
 
-    def route_through(self, points: list[Coordinates]) -> RoutedRoute:
-        return self._route_through_locations(points)
+    def route_through(self, points: list[Coordinates], costing: RoutingCosting = "bicycle") -> RoutedRoute:
+        return self._route_through_locations(points, costing=costing)
 
     def _route_drawn_anchors(
         self,
@@ -504,6 +504,10 @@ def get_routing_provider() -> RoutingProvider:
 
 def coordinates_to_geojson(geometry: list[Coordinates]) -> dict:
     return {"type": "LineString", "coordinates": [[point.lon, point.lat] for point in geometry]}
+
+
+def route_revisit_count(geometry: list[Coordinates]) -> int:
+    return _route_revisit_count(geometry)
 
 
 def _parse_valhalla_response(

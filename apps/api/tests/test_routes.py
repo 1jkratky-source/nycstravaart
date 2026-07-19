@@ -82,10 +82,26 @@ def test_generate_route_keeps_hidden_outline_out_of_response_and_stores_gpx():
 
     assert response.status_code == 200
     assert payload["shapeName"] == "heart"
+    assert payload["route"]["name"] == "Pixel Heart Walk Route"
     assert "targetOutline" not in payload
     assert payload["route"]["geometry"][0] == start
     assert payload["route"]["geometry"][-1] == start
     assert client.get(payload["route"]["gpxUrl"]).status_code == 200
+
+
+def test_generate_route_can_use_bicycle_navigation():
+    response = client.post(
+        "/routes/generate",
+        json={
+            "start": {"lat": 40.733, "lon": -73.997},
+            "startLabel": "Washington Square Park",
+            "shapePrompt": "square",
+            "costing": "bicycle",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["route"]["name"] == "Pixel Square Bike Route"
 
 
 def test_generate_route_rejects_unknown_outline():

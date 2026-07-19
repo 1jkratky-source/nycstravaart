@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 
 from app.schemas.routes import Coordinates
+from app.services.street_grid import StreetGrid, nearest_intersection
 
 SUPPORTED_OUTLINES = (
     "airplane",
@@ -51,6 +52,60 @@ def generate_route_anchors(
     return shape_name, _to_geographic([*keypoints, keypoints[0]], start, rotation_degrees, latitude_scale)
 
 
+def generate_pixel_route(
+    prompt: str,
+    start: Coordinates,
+    grid: StreetGrid,
+    anchor_index: int = 0,
+    half_size_miles: float = 0.55,
+    max_anchors: int = 20,
+) -> tuple[str, list[Coordinates], list[Coordinates]]:
+    shape_name = parse_shape_name(prompt)
+    x_cells = max(3, min(12, round(half_size_miles / grid.axis_step_miles)))
+    y_cells = max(3, min(12, round(half_size_miles / grid.cross_step_miles)))
+    pixel_path, defining_pixels = _pixel_path(_keypoints(shape_name), x_cells, y_cells)
+    open_path = pixel_path[:-1]
+    normalized_index = anchor_index % len(open_path)
+    rotated_pixels = [*open_path[normalized_index:], *open_path[:normalized_index], open_path[normalized_index]]
+    target = _pixel_to_geographic(rotated_pixels, start, grid)
+
+    defining_indexes = {
+        index
+        for index, pixel in enumerate(rotated_pixels[:-1])
+        if pixel in defining_pixels
+    }
+    selected = {0, len(target) - 1, *defining_indexes}
+    for index in range(1, max_anchors - 1):
+        if len(selected) >= max_anchors:
+            break
+        selected.add(round(index * (len(target) - 1) / (max_anchors - 1)))
+    if len(selected) > max_anchors:
+        required = {0, len(target) - 1}
+        defining_order = sorted(defining_indexes, key=lambda index: index)
+        remaining = max_anchors - len(required)
+        required.update(defining_order[:remaining])
+        selected = required
+
+    maximum_snap = min(0.20, max(grid.axis_step_miles, grid.cross_step_miles) * 0.9)
+    anchors: list[Coordinates] = []
+    for index in sorted(selected):
+        point = start if index in (0, len(target) - 1) else nearest_intersection(target[index], grid, maximum_snap)
+        if not anchors or point != anchors[-1]:
+            anchors.append(point)
+    if anchors[-1] != start:
+        anchors.append(start)
+    return shape_name, target, anchors
+
+
+def pixel_outline(prompt: str, x_cells: int = 6, y_cells: int = 6) -> list[tuple[int, int]]:
+    return _pixel_path(_keypoints(parse_shape_name(prompt)), x_cells, y_cells)[0]
+
+
+def pixel_anchor_options(prompt: str, x_cells: int = 6, y_cells: int = 6) -> list[int]:
+    path = pixel_outline(prompt, x_cells, y_cells)[:-1]
+    return sorted({0, len(path) // 4, len(path) // 2, (len(path) * 3) // 4})
+
+
 def outline_anchor_options(prompt: str) -> list[int]:
     keypoint_count = len(_keypoints(parse_shape_name(prompt)))
     return sorted({0, keypoint_count // 4, keypoint_count // 2, (keypoint_count * 3) // 4})
@@ -77,6 +132,66 @@ def _to_geographic(
         )
         for x, y in normalized
     ]
+    geometry[0] = start
+    geometry[-1] = start
+    return geometry
+
+
+def _pixel_path(
+    keypoints: list[tuple[float, float]], x_cells: int, y_cells: int
+) -> tuple[list[tuple[int, int]], set[tuple[int, int]]]:
+    quantized = [(round(x * x_cells), round(y * y_cells)) for x, y in keypoints]
+    defining = set(quantized)
+    closed = [*quantized, quantized[0]]
+    path: list[tuple[int, int]] = [closed[0]]
+    for destination in closed[1:]:
+        for point in _orthogonal_steps(path[-1], destination):
+            if point != path[-1]:
+                path.append(point)
+    return path, defining
+
+
+def _orthogonal_steps(start: tuple[int, int], end: tuple[int, int]) -> list[tuple[int, int]]:
+    current_x, current_y = start
+    delta_x = end[0] - current_x
+    delta_y = end[1] - current_y
+    x_total = abs(delta_x)
+    y_total = abs(delta_y)
+    x_done = 0
+    y_done = 0
+    result: list[tuple[int, int]] = []
+    while x_done < x_total or y_done < y_total:
+        next_x_progress = (x_done + 1) / x_total if x_done < x_total else float("inf")
+        next_y_progress = (y_done + 1) / y_total if y_done < y_total else float("inf")
+        if next_x_progress <= next_y_progress:
+            current_x += 1 if delta_x > 0 else -1
+            x_done += 1
+        else:
+            current_y += 1 if delta_y > 0 else -1
+            y_done += 1
+        result.append((current_x, current_y))
+    return result
+
+
+def _pixel_to_geographic(
+    pixels: list[tuple[int, int]], start: Coordinates, grid: StreetGrid
+) -> list[Coordinates]:
+    anchor_x, anchor_y = pixels[0]
+    axis = math.radians(grid.axis_degrees)
+    cross = math.radians(grid.axis_degrees + 90)
+    longitude_miles = 69 * max(0.25, math.cos(math.radians(start.lat)))
+    geometry: list[Coordinates] = []
+    for x, y in pixels:
+        along_miles = (x - anchor_x) * grid.axis_step_miles
+        cross_miles = (y - anchor_y) * grid.cross_step_miles
+        north = along_miles * math.cos(axis) + cross_miles * math.cos(cross)
+        east = along_miles * math.sin(axis) + cross_miles * math.sin(cross)
+        geometry.append(
+            Coordinates(
+                lat=round(start.lat + north / 69, 6),
+                lon=round(start.lon + east / longitude_miles, 6),
+            )
+        )
     geometry[0] = start
     geometry[-1] = start
     return geometry

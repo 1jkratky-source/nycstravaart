@@ -13,5 +13,9 @@ services:
         value: https://valhalla1.openstreetmap.de
       - key: BIKE_ART_VALHALLA_TIMEOUT_SECONDS
         value: "12"
+      - key: BIKE_ART_OVERPASS_URL
+        value: https://z.overpass-api.de/api/interpreter
+      - key: BIKE_ART_OVERPASS_TIMEOUT_SECONDS
+        value: "25"
       - key: BIKE_ART_CORS_ORIGINS
         sync: false
