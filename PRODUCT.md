@@ -5,7 +5,7 @@ Bike Art creates a single bicycle-navigable GPS art route from either a simple s
 ## Creation modes
 
 - **Generate:** choose a map area and request a simple outline shape.
-- **Draw:** activate the pencil and draw one continuous line. The red guide remains visible while Valhalla progressively returns the black bicycle-navigable match. Releasing the pointer finalizes the endpoint and enables GPX export; step back and clear remain available for correction.
+- **Draw:** activate the pencil and draw one continuous line. Walking navigation is the default, with bicycle navigation available from a compact routing selector. The red guide remains visible while Valhalla progressively returns the black navigable match. Releasing the pointer finalizes the endpoint and enables GPX export; step back and clear remain available for correction.
 
 ## Core workflow
 

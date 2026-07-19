@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
+
+RoutingCosting = Literal["pedestrian", "bicycle"]
 
 
 class Coordinates(BaseModel):
@@ -22,6 +26,7 @@ class ManeuverInstruction(BaseModel):
 class SnapTraceRequest(BaseModel):
     points: list[Coordinates] = Field(min_length=2, max_length=120)
     preview: bool = False
+    costing: RoutingCosting = "pedestrian"
 
     @field_validator("points")
     @classmethod
@@ -33,7 +38,7 @@ class SnapTraceRequest(BaseModel):
 
 class SnapSegmentResponse(BaseModel):
     snapped: bool
-    costing: str = "bicycle"
+    costing: RoutingCosting = "pedestrian"
     geometry: list[Coordinates]
     geojson: GeoJsonLineString
     distanceMiles: float = Field(ge=0)
@@ -48,6 +53,7 @@ class FinalizeRouteRequest(BaseModel):
     durationSeconds: int = Field(gt=0)
     maneuvers: list[ManeuverInstruction] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    costing: RoutingCosting = "pedestrian"
 
 
 class RouteCandidate(BaseModel):

@@ -1,9 +1,9 @@
 "use client";
 
-import { sampleRouteTrace, type Coordinates, type PlaceSuggestion, type RouteCandidate } from "@bike-art/shared";
-import { Bike, Download, MapPin, Pencil, Search, Sparkles, Trash2, Undo2 } from "lucide-react";
+import { sampleRouteTrace, type Coordinates, type PlaceSuggestion, type RouteCandidate, type RoutingCosting } from "@bike-art/shared";
+import { Bike, Download, Footprints, MapPin, Pencil, Search, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { absoluteApiUrl, finalizeRoute, generateShapeRoute, searchPlaces, snapBicycleTrace } from "@/lib/api";
+import { absoluteApiUrl, finalizeRoute, generateShapeRoute, searchPlaces, snapRouteTrace } from "@/lib/api";
 import { RouteMap } from "./RouteMap";
 
 type PlannerMode = "shape" | "draw";
@@ -35,6 +35,7 @@ export function Planner() {
   const [loadingIndex, setLoadingIndex] = useState(0);
   const [isGenerating, setIsGenerating] = useState(false);
   const [drawingEnabled, setDrawingEnabled] = useState(false);
+  const [routingCosting, setRoutingCosting] = useState<RoutingCosting>("pedestrian");
   const [isSnapping, setIsSnapping] = useState(false);
   const [rawGeometry, setRawGeometry] = useState<Coordinates[]>([]);
   const [snappedGeometry, setSnappedGeometry] = useState<Coordinates[]>([]);
@@ -184,16 +185,20 @@ export function Planner() {
     }, 750);
   }
 
-  async function snapDrawnRoute(points: Coordinates[], shouldFinalize: boolean) {
+  async function snapDrawnRoute(
+    points: Coordinates[],
+    shouldFinalize: boolean,
+    costing: RoutingCosting = routingCosting
+  ) {
     const requestId = ++snapRequestRef.current;
     setIsSnapping(true);
     setError(null);
 
     try {
-      const snapped = await snapBicycleTrace({ points: sampleRouteTrace(points, 120), preview: !shouldFinalize });
+      const snapped = await snapRouteTrace({ points: sampleRouteTrace(points, 120), preview: !shouldFinalize, costing });
       if (requestId !== snapRequestRef.current) return;
       if (!snapped.snapped || snapped.geometry.length < 2) {
-        throw new Error(snapped.warnings.at(-1) ?? "No bicycle-routable connection was found for that line.");
+        throw new Error(snapped.warnings.at(-1) ?? `No ${costing === "pedestrian" ? "walking" : "bicycle"} route was found for that line.`);
       }
 
       setSnappedGeometry(snapped.geometry);
@@ -206,7 +211,8 @@ export function Planner() {
           distanceMiles: snapped.distanceMiles,
           durationSeconds: snapped.durationSeconds,
           maneuvers: snapped.maneuvers,
-          warnings: snapped.warnings
+          warnings: snapped.warnings,
+          costing
         });
         if (requestId !== snapRequestRef.current) return;
         setRoute(finalized.route);
@@ -214,7 +220,7 @@ export function Planner() {
     } catch (caughtError) {
       if (requestId === snapRequestRef.current) {
         setRoute(null);
-        setError(caughtError instanceof Error ? caughtError.message : "Bicycle snapping failed.");
+        setError(caughtError instanceof Error ? caughtError.message : "Route snapping failed.");
       }
     } finally {
       if (requestId === snapRequestRef.current) setIsSnapping(false);
@@ -234,18 +240,31 @@ export function Planner() {
     void snapDrawnRoute(next, true);
   }
 
+  function changeRoutingCosting(nextCosting: RoutingCosting) {
+    if (nextCosting === routingCosting) return;
+    setRoutingCosting(nextCosting);
+    setRoute(null);
+    setSnappedGeometry([]);
+    setDrawDistance(0);
+    setDrawDuration(0);
+    setError(null);
+    if (rawGeometryRef.current.length > 1 && !drawingEnabled) {
+      void snapDrawnRoute(rawGeometryRef.current, true, nextCosting);
+    }
+  }
+
   const activeGeometry = route?.geometry ?? snappedGeometry;
   const startPoint = mode === "draw" ? rawGeometry[0] : route?.start ?? selectedPlace ?? undefined;
   const endPoint = mode === "draw" ? activeGeometry.at(-1) : route?.end;
   const busy = isGenerating || isSnapping;
-  const status = isGenerating ? "Generating" : drawingEnabled ? "Pencil active" : isSnapping ? "Bike snapping" : route ? "Route ready" : "Ready";
+  const status = isGenerating ? "Generating" : drawingEnabled ? "Pencil active" : isSnapping ? `${routingCosting === "pedestrian" ? "Walk" : "Bike"} snapping` : route ? "Route ready" : "Ready";
 
   return (
     <main className="h-dvh overflow-hidden bg-white text-ink">
       <header className="flex h-12 items-center justify-between border-b border-border bg-white px-3 sm:px-5">
         <div className="flex items-center gap-3">
           <div className="flex h-7 w-7 items-center justify-center bg-ink text-white"><Bike size={16} strokeWidth={2.2} /></div>
-          <div><p className="text-sm font-black uppercase leading-none">Bike Art</p><p className="mt-1 hidden text-[10px] font-bold uppercase text-stone sm:block">Bicycle route studio</p></div>
+          <div><p className="text-sm font-black uppercase leading-none">Bike Art</p><p className="mt-1 hidden text-[10px] font-bold uppercase text-stone sm:block">Route drawing studio</p></div>
         </div>
         <div className="flex items-center gap-2 text-[10px] font-black uppercase text-stone">
           <span className={`h-2 w-2 ${busy || drawingEnabled ? "animate-pulse bg-accent" : route ? "bg-[#1f7a3f]" : "bg-stone"}`} />
@@ -295,9 +314,15 @@ export function Planner() {
               <p className="mt-2 text-[10px] font-bold uppercase text-stone">Heart / Cat / Fish / Star / Cup / Flower</p>
             </>
           ) : (
-            <div className="mt-3 grid grid-cols-2 border border-border bg-cream">
-              <Meta label="Routing" value="Bicycle" />
-              <Meta label="Snap" value={isSnapping ? "Working" : snappedGeometry.length > 1 ? "Matched" : "Live"} />
+            <div className="mt-3 border border-border bg-cream p-2">
+              <div className="flex items-center justify-between">
+                <p className="text-[9px] font-black uppercase text-stone">Routing mode</p>
+                <p className="text-[9px] font-black uppercase text-stone">{isSnapping ? "Working" : snappedGeometry.length > 1 ? "Matched" : "Live snap"}</p>
+              </div>
+              <div className="mt-2 grid h-9 grid-cols-2 border border-border bg-white p-0.5">
+                <RoutingButton active={routingCosting === "pedestrian"} disabled={isSnapping || drawingEnabled} icon={<Footprints size={14} />} label="Walk" onClick={() => changeRoutingCosting("pedestrian")} />
+                <RoutingButton active={routingCosting === "bicycle"} disabled={isSnapping || drawingEnabled} icon={<Bike size={14} />} label="Bike" onClick={() => changeRoutingCosting("bicycle")} />
+              </div>
             </div>
           )}
 
@@ -342,8 +367,8 @@ function ModeButton({ active, icon, label, onClick }: { active: boolean; icon: R
   return <button className={`flex items-center justify-center gap-2 text-[10px] font-black uppercase ${active ? "bg-ink text-white" : "text-stone hover:bg-white hover:text-ink"}`} onClick={onClick} type="button">{icon}{label}</button>;
 }
 
-function Meta({ label, value }: { label: string; value: string }) {
-  return <div className="border-r border-border px-3 py-2 last:border-r-0"><p className="text-[9px] font-black uppercase text-stone">{label}</p><p className="mt-1 text-xs font-black uppercase">{value}</p></div>;
+function RoutingButton({ active, disabled, icon, label, onClick }: { active: boolean; disabled: boolean; icon: React.ReactNode; label: string; onClick: () => void }) {
+  return <button className={`flex items-center justify-center gap-2 text-[10px] font-black uppercase disabled:cursor-not-allowed disabled:opacity-50 ${active ? "bg-ink text-white" : "text-stone hover:bg-cream hover:text-ink"}`} disabled={disabled} onClick={onClick} type="button">{icon}{label}</button>;
 }
 
 function Stat({ label, unit, value }: { label: string; unit?: string; value: number | string }) {

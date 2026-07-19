@@ -1,6 +1,6 @@
 # Bike Art
 
-Create bicycle-navigable GPS art in two modes: generate a simple named outline, or draw directly on the map with a pencil. Pencil strokes are progressively map-matched to OpenStreetMap bicycle navigation through Valhalla and become exportable GPX routes when the stroke ends.
+Create GPS art in two modes: generate a simple named bicycle outline, or draw directly on the map with a pencil. Pencil strokes snap to OpenStreetMap walking navigation by default, with bicycle navigation available from the routing selector, and become exportable GPX routes when the stroke ends.
 
 ## Project structure
 

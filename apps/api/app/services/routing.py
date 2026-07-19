@@ -8,7 +8,7 @@ from typing import Protocol
 
 import httpx
 from app.config import settings
-from app.schemas.routes import Coordinates, ManeuverInstruction
+from app.schemas.routes import Coordinates, ManeuverInstruction, RoutingCosting
 from app.services.outline_generation import route_fit_metrics, route_length_ratio
 
 
@@ -31,13 +31,15 @@ class RoutingProvider(Protocol):
     def trace(self, points: list[Coordinates]) -> RoutedRoute:
         ...
 
-    def snap_drawn_trace(self, points: list[Coordinates], preview: bool = False) -> RoutedRoute:
+    def snap_drawn_trace(
+        self, points: list[Coordinates], preview: bool = False, costing: RoutingCosting = "pedestrian"
+    ) -> RoutedRoute:
         ...
 
     def route_through(self, points: list[Coordinates]) -> RoutedRoute:
         ...
 
-    def grid_bearing(self, center: Coordinates) -> float:
+    def grid_bearing(self, center: Coordinates, costing: RoutingCosting = "bicycle") -> float:
         ...
 
 
@@ -65,13 +67,30 @@ class MockRoutingProvider:
     def trace(self, points: list[Coordinates]) -> RoutedRoute:
         return self.route(points)
 
-    def snap_drawn_trace(self, points: list[Coordinates], preview: bool = False) -> RoutedRoute:
-        return self.route(points)
+    def snap_drawn_trace(
+        self, points: list[Coordinates], preview: bool = False, costing: RoutingCosting = "pedestrian"
+    ) -> RoutedRoute:
+        distance_miles = _polyline_distance_miles(points)
+        speed_mph = 3 if costing == "pedestrian" else 12
+        duration_seconds = round((distance_miles / speed_mph) * 3600)
+        return RoutedRoute(
+            geometry=points,
+            distance_miles=round(distance_miles, 2),
+            duration_seconds=duration_seconds,
+            maneuvers=[
+                ManeuverInstruction(
+                    instruction=f"Follow mocked {'walking' if costing == 'pedestrian' else 'bicycle'} trace",
+                    distanceMiles=round(distance_miles, 2),
+                    durationSeconds=duration_seconds,
+                )
+            ],
+            warnings=[],
+        )
 
     def route_through(self, points: list[Coordinates]) -> RoutedRoute:
         return self.route(points)
 
-    def grid_bearing(self, center: Coordinates) -> float:
+    def grid_bearing(self, center: Coordinates, costing: RoutingCosting = "bicycle") -> float:
         return 0
 
 
@@ -146,7 +165,9 @@ class ValhallaRoutingProvider:
                 fallback_segment_count=1,
             )
 
-    def snap_drawn_trace(self, points: list[Coordinates], preview: bool = False) -> RoutedRoute:
+    def snap_drawn_trace(
+        self, points: list[Coordinates], preview: bool = False, costing: RoutingCosting = "pedestrian"
+    ) -> RoutedRoute:
         target_revisits = _route_revisit_count(points)
         target_reversals = _sharp_reversal_count(points)
         candidates: list[tuple[float, float, float, int, int, RoutedRoute]] = []
@@ -156,7 +177,7 @@ class ValhallaRoutingProvider:
         else:
             tolerances = tolerances[:2]
 
-        grid_axis = self.grid_bearing(points[0])
+        grid_axis = self.grid_bearing(points[0], costing=costing)
 
         anchor_signatures: set[tuple[tuple[float, float], ...]] = set()
         for tolerance in tolerances:
@@ -171,11 +192,15 @@ class ValhallaRoutingProvider:
                 heading_pairs = _endpoint_heading_candidates(anchor_option, grid_axis)
                 if preview and heading_pairs:
                     start_heading, end_heading = heading_pairs[0]
-                    route_options = [self._route_drawn_anchors(anchor_option, (start_heading, end_heading))]
+                    route_options = [
+                        self._route_drawn_anchors(anchor_option, (start_heading, end_heading), costing=costing)
+                    ]
                 else:
-                    route_options = [self._route_drawn_anchors(anchor_option)]
+                    route_options = [self._route_drawn_anchors(anchor_option, costing=costing)]
                     for start_heading, end_heading in heading_pairs[:2]:
-                        route_options.append(self._route_drawn_anchors(anchor_option, (start_heading, end_heading)))
+                        route_options.append(
+                            self._route_drawn_anchors(anchor_option, (start_heading, end_heading), costing=costing)
+                        )
 
                 for routed in route_options:
                     if routed.fallback_segment_count or len(routed.geometry) < 2:
@@ -194,10 +219,10 @@ class ValhallaRoutingProvider:
                     candidates.append((score, max_deviation, length_ratio, extra_revisits, extra_u_turns, routed))
 
         if not candidates:
-            return _failed_drawn_route(points, "Valhalla could not route through the defining bicycle anchors.")
+            return _failed_drawn_route(points, costing, f"Valhalla could not route through the defining {_activity_name(costing)} anchors.")
 
         target_length = _polyline_distance_miles(points)
-        # A city block of lateral drift is often the cleanest legal bicycle option.
+        # A city block of lateral drift is often the cleanest legal navigation option.
         # Scale the allowance for longer drawings without accepting broad detours.
         allowed_drift = max(0.22, min(0.30, target_length * 0.06))
         acceptable = [
@@ -215,7 +240,8 @@ class ValhallaRoutingProvider:
             )
             return _failed_drawn_route(
                 points,
-                "The bicycle network would add a large detour or unintended loop "
+                costing,
+                f"The {_activity_name(costing)} network would add a large detour or unintended loop "
                 f"({max_deviation:.2f} mi drift, {length_ratio:.1f}x distance, {extra_revisits} extra loops). "
                 "Adjust the line toward nearby streets.",
             )
@@ -227,7 +253,9 @@ class ValhallaRoutingProvider:
 
         warnings = list(routed.warnings)
         if max_deviation > 0.09 or length_ratio > 1.5 or extra_revisits:
-            warnings.append("The bicycle network changes part of the drawing; compare the black route with the red guide.")
+            warnings.append(
+                f"The {_activity_name(costing)} network changes part of the drawing; compare the black route with the red guide."
+            )
         return RoutedRoute(
             geometry=routed.geometry,
             distance_miles=routed.distance_miles,
@@ -244,14 +272,18 @@ class ValhallaRoutingProvider:
         self,
         points: list[Coordinates],
         endpoint_headings: tuple[float, float] | None = None,
+        costing: RoutingCosting = "pedestrian",
     ) -> RoutedRoute:
-        return self._route_through_locations(points, endpoint_headings, internal_type="break_through")
+        return self._route_through_locations(
+            points, endpoint_headings, internal_type="break_through", costing=costing
+        )
 
     def _route_through_locations(
         self,
         points: list[Coordinates],
         endpoint_headings: tuple[float, float] | None = None,
         internal_type: str = "through",
+        costing: RoutingCosting = "bicycle",
     ) -> RoutedRoute:
         locations = [
             {
@@ -266,33 +298,25 @@ class ValhallaRoutingProvider:
                 location.update({"heading": round(heading), "heading_tolerance": 28, "radius": 100})
         payload = {
             "locations": locations,
-            "costing": "bicycle",
-            "costing_options": {
-                "bicycle": {
-                    "use_roads": 0.35,
-                    "use_tracks": 0.25,
-                    "use_ferry": 0,
-                    "use_living_streets": 0.75,
-                    "avoid_bad_surfaces": 0.8,
-                }
-            },
+            "costing": costing,
+            "costing_options": _costing_options(costing),
             "directions_options": {"units": "miles"},
         }
 
         try:
-            return _parse_valhalla_response(self._post_route(payload), points[0], points[-1])
+            return _parse_valhalla_response(self._post_route(payload), points[0], points[-1], costing=costing)
         except (httpx.HTTPError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as error:
             fallback_distance = _polyline_distance_miles(points)
             return RoutedRoute(
                 geometry=points,
                 distance_miles=fallback_distance,
-                duration_seconds=round((fallback_distance / 10) * 3600),
+                duration_seconds=round((fallback_distance / _fallback_speed(costing)) * 3600),
                 maneuvers=[],
                 warnings=[f"Valhalla could not route through the ordered anchors ({error.__class__.__name__})."],
                 fallback_segment_count=1,
             )
 
-    def grid_bearing(self, center: Coordinates) -> float:
+    def grid_bearing(self, center: Coordinates, costing: RoutingCosting = "bicycle") -> float:
         latitude_delta = 0.004
         longitude_delta = latitude_delta / max(0.25, math.cos(math.radians(center.lat)))
         payload = {
@@ -301,7 +325,7 @@ class ValhallaRoutingProvider:
                 for north in (-1, 0, 1)
                 for east in (-1, 0, 1)
             ],
-            "costing": "bicycle",
+            "costing": costing,
             "verbose": True,
         }
         try:
@@ -482,7 +506,12 @@ def coordinates_to_geojson(geometry: list[Coordinates]) -> dict:
     return {"type": "LineString", "coordinates": [[point.lon, point.lat] for point in geometry]}
 
 
-def _parse_valhalla_response(payload: dict, origin: Coordinates, destination: Coordinates) -> RoutedRoute:
+def _parse_valhalla_response(
+    payload: dict,
+    origin: Coordinates,
+    destination: Coordinates,
+    costing: RoutingCosting = "bicycle",
+) -> RoutedRoute:
     trip = payload["trip"]
     legs = trip.get("legs", [])
     summary = trip.get("summary", {})
@@ -503,14 +532,14 @@ def _parse_valhalla_response(payload: dict, origin: Coordinates, destination: Co
 
     if not geometry:
         geometry = [origin, destination]
-    warnings = _bike_navigation_warnings(maneuvers)
+    warnings = _navigation_warnings(maneuvers, costing)
 
     distance_miles = float(summary.get("length", _polyline_distance_miles(geometry)))
-    duration_seconds = round(float(summary.get("time", (distance_miles / 12) * 3600)))
+    duration_seconds = round(float(summary.get("time", (distance_miles / _fallback_speed(costing)) * 3600)))
     if not maneuvers:
         maneuvers = [
             ManeuverInstruction(
-                instruction="Follow Valhalla bicycle route",
+                instruction=f"Follow Valhalla {_activity_name(costing)} route",
                 distanceMiles=round(distance_miles, 2),
                 durationSeconds=duration_seconds,
             )
@@ -531,7 +560,11 @@ def _is_python_tls_failure(error: httpx.ConnectError) -> bool:
     return "ssl" in message and "handshake" in message
 
 
-def _bike_navigation_warnings(maneuvers: list[ManeuverInstruction]) -> list[str]:
+def _navigation_warnings(maneuvers: list[ManeuverInstruction], costing: RoutingCosting) -> list[str]:
+    if costing == "pedestrian":
+        if any("ferry" in maneuver.instruction.lower() for maneuver in maneuvers):
+            return ["Valhalla returned a walking route containing a ferry; review before starting."]
+        return []
     non_bike_terms = ("ferry", "walk ")
     if any(any(term in maneuver.instruction.lower() for term in non_bike_terms) for maneuver in maneuvers):
         return ["Valhalla returned a bicycle route containing ferry or walk-style instructions; review before riding."]
@@ -738,12 +771,40 @@ def _dedupe_pairs(values: list[tuple[float, float]]) -> list[tuple[float, float]
     return list(dict.fromkeys((round(first, 1), round(second, 1)) for first, second in values))
 
 
-def _failed_drawn_route(points: list[Coordinates], warning: str) -> RoutedRoute:
+def _costing_options(costing: RoutingCosting) -> dict:
+    if costing == "pedestrian":
+        return {
+            "pedestrian": {
+                "use_ferry": 0,
+                "use_living_streets": 0.85,
+                "use_tracks": 0.8,
+            }
+        }
+    return {
+        "bicycle": {
+            "use_roads": 0.35,
+            "use_tracks": 0.25,
+            "use_ferry": 0,
+            "use_living_streets": 0.75,
+            "avoid_bad_surfaces": 0.8,
+        }
+    }
+
+
+def _activity_name(costing: RoutingCosting) -> str:
+    return "walking" if costing == "pedestrian" else "bicycle"
+
+
+def _fallback_speed(costing: RoutingCosting) -> float:
+    return 3 if costing == "pedestrian" else 10
+
+
+def _failed_drawn_route(points: list[Coordinates], costing: RoutingCosting, warning: str) -> RoutedRoute:
     distance = _polyline_distance_miles(points)
     return RoutedRoute(
         geometry=points,
         distance_miles=distance,
-        duration_seconds=round((distance / 10) * 3600),
+        duration_seconds=round((distance / _fallback_speed(costing)) * 3600),
         maneuvers=[],
         warnings=[warning],
         fallback_segment_count=1,

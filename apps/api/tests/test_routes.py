@@ -21,7 +21,7 @@ def use_mock_routing_provider():
     clear_stored_routes()
 
 
-def test_snap_trace_uses_bicycle_costing_and_returns_navigation_geometry():
+def test_snap_trace_defaults_to_walking_and_returns_navigation_geometry():
     response = client.post(
         "/routes/snap",
         json={
@@ -36,9 +36,40 @@ def test_snap_trace_uses_bicycle_costing_and_returns_navigation_geometry():
 
     assert response.status_code == 200
     assert payload["snapped"] is True
-    assert payload["costing"] == "bicycle"
+    assert payload["costing"] == "pedestrian"
     assert len(payload["geometry"]) >= 2
     assert payload["geojson"]["type"] == "LineString"
+
+
+def test_snap_trace_can_select_bicycle_costing():
+    response = client.post(
+        "/routes/snap",
+        json={
+            "costing": "bicycle",
+            "points": [
+                {"lat": 40.733, "lon": -73.997},
+                {"lat": 40.735, "lon": -73.994},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["costing"] == "bicycle"
+
+
+def test_snap_trace_rejects_an_unknown_routing_costing():
+    response = client.post(
+        "/routes/snap",
+        json={
+            "costing": "car",
+            "points": [
+                {"lat": 40.733, "lon": -73.997},
+                {"lat": 40.735, "lon": -73.994},
+            ],
+        },
+    )
+
+    assert response.status_code == 422
 
 
 def test_generate_route_keeps_hidden_outline_out_of_response_and_stores_gpx():
@@ -83,7 +114,7 @@ def test_no_route_response_never_draws_a_straight_fallback(monkeypatch):
     class NoRouteProvider:
         name = "valhalla"
 
-        def snap_drawn_trace(self, waypoints, preview=False):
+        def snap_drawn_trace(self, waypoints, preview=False, costing="pedestrian"):
             return RoutedRoute(
                 geometry=[waypoints[0], waypoints[1]],
                 distance_miles=0.4,
@@ -95,7 +126,7 @@ def test_no_route_response_never_draws_a_straight_fallback(monkeypatch):
                         durationSeconds=180,
                     )
                 ],
-                warnings=["Valhalla returned no bicycle route."],
+                warnings=["Valhalla returned no walking route."],
                 fallback_segment_count=1,
             )
 
@@ -115,7 +146,7 @@ def test_no_route_response_never_draws_a_straight_fallback(monkeypatch):
     assert payload["snapped"] is False
     assert payload["geometry"] == []
     assert payload["distanceMiles"] == 0
-    assert "No bicycle-routable connection" in payload["warnings"][-1]
+    assert "No walking-routable connection" in payload["warnings"][-1]
 
 
 def test_finalize_stores_route_and_exports_valid_gpx():
@@ -132,6 +163,7 @@ def test_finalize_stores_route_and_exports_valid_gpx():
             "durationSeconds": 420,
             "maneuvers": [],
             "warnings": [],
+            "costing": "pedestrian",
         },
     )
     route = finalize.json()["route"]
@@ -140,6 +172,7 @@ def test_finalize_stores_route_and_exports_valid_gpx():
     namespace = {"gpx": "http://www.topografix.com/GPX/1/1"}
 
     assert finalize.status_code == 200
+    assert route["name"] == "Drawn Walk Route"
     assert export.status_code == 200
     assert export.headers["content-type"].startswith("application/gpx+xml")
     assert len(document.findall(".//gpx:trkpt", namespace)) == len(geometry)

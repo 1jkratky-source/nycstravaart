@@ -85,23 +85,26 @@ def generate_shape_route(request: GeneratedRouteRequest) -> GeneratedRouteRespon
 
 
 @router.post("/snap", response_model=SnapSegmentResponse)
-def snap_bicycle_trace(request: SnapTraceRequest) -> SnapSegmentResponse:
-    routed = get_routing_provider().snap_drawn_trace(request.points, preview=request.preview)
+def snap_route_trace(request: SnapTraceRequest) -> SnapSegmentResponse:
+    routed = get_routing_provider().snap_drawn_trace(request.points, preview=request.preview, costing=request.costing)
     snapped = routed.fallback_segment_count == 0 and len(routed.geometry) >= 2
+    activity = "walking" if request.costing == "pedestrian" else "bicycle"
 
     if not snapped:
         return SnapSegmentResponse(
             snapped=False,
+            costing=request.costing,
             geometry=[],
             geojson=coordinates_to_geojson([]),
             distanceMiles=0,
             durationSeconds=0,
             maneuvers=[],
-            warnings=[*routed.warnings, "No bicycle-routable connection was added."],
+            warnings=[*routed.warnings, f"No {activity}-routable connection was added."],
         )
 
     return SnapSegmentResponse(
         snapped=True,
+        costing=request.costing,
         geometry=routed.geometry,
         geojson=coordinates_to_geojson(routed.geometry),
         distanceMiles=round(routed.distance_miles, 2),
@@ -113,10 +116,11 @@ def snap_bicycle_trace(request: SnapTraceRequest) -> SnapSegmentResponse:
 
 @router.post("/finalize", response_model=FinalizeRouteResponse)
 def finalize_route(request: FinalizeRouteRequest) -> FinalizeRouteResponse:
-    route_id = f"drawn-bike-route-{uuid4().hex[:10]}"
+    activity = "walk" if request.costing == "pedestrian" else "bike"
+    route_id = f"drawn-{activity}-route-{uuid4().hex[:10]}"
     route = RouteCandidate(
         id=route_id,
-        name="Drawn Bike Route",
+        name=f"Drawn {activity.title()} Route",
         distanceMiles=round(request.distanceMiles, 2),
         durationSeconds=request.durationSeconds,
         estimatedRideMinutes=max(1, round(request.durationSeconds / 60)),

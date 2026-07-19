@@ -14,14 +14,17 @@ export type ManeuverInstruction = {
   durationSeconds: number;
 };
 
+export type RoutingCosting = "pedestrian" | "bicycle";
+
 export type SnapTraceRequest = {
   points: Coordinates[];
   preview?: boolean;
+  costing?: RoutingCosting;
 };
 
 export type SnapSegmentResponse = {
   snapped: boolean;
-  costing: "bicycle";
+  costing: RoutingCosting;
   geometry: Coordinates[];
   geojson: GeoJsonLineString;
   distanceMiles: number;
@@ -36,6 +39,7 @@ export type FinalizeRouteRequest = {
   durationSeconds: number;
   maneuvers: ManeuverInstruction[];
   warnings: string[];
+  costing?: RoutingCosting;
 };
 
 export type RouteCandidate = {

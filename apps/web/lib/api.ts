@@ -10,7 +10,7 @@ import type {
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-export function snapBicycleTrace(payload: SnapTraceRequest) {
+export function snapRouteTrace(payload: SnapTraceRequest) {
   return postJson<SnapSegmentResponse>("/routes/snap", payload, 30000);
 }
 
@@ -52,7 +52,7 @@ async function postJson<T>(path: string, payload: unknown, timeoutMs: number): P
     return response.json() as Promise<T>;
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new Error("Bicycle routing timed out. Draw a shorter section or try again.");
+      throw new Error("Routing timed out. Draw a shorter section or try again.");
     }
     throw error;
   } finally {

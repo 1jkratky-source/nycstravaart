@@ -173,7 +173,7 @@ def test_trace_route_uses_bicycle_map_matching():
     assert result.distance_miles == 0.8
 
 
-def test_pencil_preview_routes_through_simplified_bicycle_anchors_instead_of_map_matching(monkeypatch):
+def test_pencil_preview_defaults_to_walking_through_simplified_anchors(monkeypatch):
     requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -183,7 +183,7 @@ def test_pencil_preview_routes_through_simplified_bicycle_anchors_instead_of_map
         return httpx.Response(200, json=_valhalla_response(points, "Bike through pencil anchors"))
 
     provider = ValhallaRoutingProvider(base_url="http://valhalla.test", client=httpx.Client(transport=httpx.MockTransport(handler)))
-    monkeypatch.setattr(provider, "grid_bearing", lambda center: 29)
+    monkeypatch.setattr(provider, "grid_bearing", lambda center, costing="bicycle": 29)
     points = [
         Coordinates(lat=40.0, lon=-73.0),
         Coordinates(lat=40.0005, lon=-73.0),
@@ -197,7 +197,8 @@ def test_pencil_preview_routes_through_simplified_bicycle_anchors_instead_of_map
     assert len(requests) == 1
     path, payload = requests[0]
     assert path == "/route"
-    assert payload["costing"] == "bicycle"
+    assert payload["costing"] == "pedestrian"
+    assert payload["costing_options"]["pedestrian"]["use_ferry"] == 0
     assert "shape" not in payload
     assert len(payload["locations"]) < len(points)
     assert payload["locations"][0]["type"] == "break"
@@ -248,7 +249,7 @@ def test_drawn_trace_rejects_a_large_unintended_navigation_loop(monkeypatch):
     monkeypatch.setattr(
         provider,
         "_route_drawn_anchors",
-        lambda anchors, endpoint_headings=None: RoutedRoute(
+        lambda anchors, endpoint_headings=None, costing="pedestrian": RoutedRoute(
             geometry=loop,
             distance_miles=3.0,
             duration_seconds=900,
@@ -271,9 +272,9 @@ def test_drawn_trace_chooses_a_clean_candidate_when_the_closest_option_has_a_loo
     ]
     loop = [points[0], Coordinates(lat=40.003, lon=-73.001), points[0], points[-1]]
     provider = ValhallaRoutingProvider(base_url="http://valhalla.test")
-    monkeypatch.setattr(provider, "grid_bearing", lambda center: 29)
+    monkeypatch.setattr(provider, "grid_bearing", lambda center, costing="bicycle": 29)
 
-    def route_candidate(anchors, endpoint_headings=None):
+    def route_candidate(anchors, endpoint_headings=None, costing="pedestrian"):
         geometry = points if endpoint_headings else loop
         return RoutedRoute(
             geometry=geometry,
